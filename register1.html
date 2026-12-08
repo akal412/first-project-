@@ -1,0 +1,254 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weather App</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    min-height: 100vh;
+    font-family: Arial, sans-serif;
+    background: linear-gradient(135deg, #141e30, #243b55);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    color: white;
+}
+
+.container {
+    width: 100%;
+    max-width: 420px;
+    background: rgba(255,255,255,0.12);
+    backdrop-filter: blur(15px);
+    padding: 30px;
+    border-radius: 25px;
+    text-align: center;
+    box-shadow: 0 10px 35px rgba(0,0,0,.3);
+}
+
+h1 {
+    margin-bottom: 25px;
+}
+
+.search {
+    display: flex;
+    gap: 10px;
+}
+
+input {
+    width: 75%;
+    padding: 13px;
+    border: none;
+    outline: none;
+    border-radius: 12px;
+    font-size: 15px;
+}
+
+button {
+    padding: 13px;
+    border: none;
+    border-radius: 12px;
+    background: #00e0b8;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+button:hover {
+    background: #00b894;
+}
+
+.weather-icon {
+    font-size: 75px;
+    margin: 20px 0;
+}
+
+.temperature {
+    font-size: 55px;
+    font-weight: bold;
+}
+
+.description {
+    font-size: 20px;
+    text-transform: capitalize;
+    margin: 10px;
+}
+
+.city {
+    font-size: 25px;
+    margin-top: 15px;
+}
+
+.details {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    margin-top: 30px;
+}
+
+.detail {
+    background: rgba(255,255,255,.13);
+    padding: 18px;
+    border-radius: 15px;
+}
+
+.detail p {
+    color: #bce4f0;
+    font-size: 14px;
+}
+
+.detail h3 {
+    margin-top: 10px;
+    font-size: 20px;
+}
+
+#error {
+    color: #ffb5b5;
+    margin-top: 15px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>🌤 Weather App</h1>
+
+    <div class="search">
+        <input id="cityInput" type="text"
+        placeholder="Enter city name" value="Gudalur">
+
+        <button onclick="getWeather()">Search</button>
+    </div>
+
+    <div class="weather-icon" id="icon">🌍</div>
+
+    <div class="temperature" id="temp">--°C</div>
+
+    <div class="description" id="description">
+        Search for weather
+    </div>
+
+    <div class="city" id="city">Your City</div>
+
+    <div class="details">
+
+        <div class="detail">
+            <p>💧 Humidity</p>
+            <h3 id="humidity">--%</h3>
+        </div>
+
+        <div class="detail">
+            <p>💨 Wind Speed</p>
+            <h3 id="wind">-- m/s</h3>
+        </div>
+
+        <div class="detail">
+            <p>🌡 Feels Like</p>
+            <h3 id="feels">--°C</h3>
+        </div>
+
+        <div class="detail">
+            <p>📊 Pressure</p>
+            <h3 id="pressure">-- hPa</h3>
+        </div>
+
+    </div>
+
+    <p id="error"></p>
+
+</div>
+
+<script>
+
+const API_KEY = "YOUR_API_KEY";
+
+async function getWeather() {
+
+    const city = document.getElementById("cityInput").value.trim();
+
+    if (!city) {
+        document.getElementById("error").innerText =
+            "Please enter a city name.";
+        return;
+    }
+
+    document.getElementById("error").innerText = "Loading...";
+
+    try {
+
+        const url =
+        `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&appid=${API_KEY}&units=metric`;
+
+        const response = await fetch(url);
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.message || "Weather not found");
+        }
+
+        document.getElementById("city").innerText =
+            data.name + ", " + data.sys.country;
+
+        document.getElementById("temp").innerText =
+            Math.round(data.main.temp) + "°C";
+
+        document.getElementById("description").innerText =
+            data.weather[0].description;
+
+        document.getElementById("humidity").innerText =
+            data.main.humidity + "%";
+
+        document.getElementById("wind").innerText =
+            data.wind.speed + " m/s";
+
+        document.getElementById("feels").innerText =
+            Math.round(data.main.feels_like) + "°C";
+
+        document.getElementById("pressure").innerText =
+            data.main.pressure + " hPa";
+
+        const id = data.weather[0].id;
+
+        let icon = "☁️";
+
+        if (id < 300) icon = "⛈️";
+        else if (id < 600) icon = "🌧️";
+        else if (id < 700) icon = "❄️";
+        else if (id < 800) icon = "🌫️";
+        else if (id === 800) icon = "☀️";
+
+        document.getElementById("icon").innerText = icon;
+
+        document.getElementById("error").innerText = "";
+
+    } catch (error) {
+
+        document.getElementById("error").innerText =
+            error.message;
+
+    }
+}
+
+document.getElementById("cityInput")
+.addEventListener("keydown", function(event) {
+    if (event.key === "Enter") getWeather();
+});
+
+getWeather();
+
+</script>
+
+</body>
+</html>

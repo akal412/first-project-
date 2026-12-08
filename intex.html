@@ -1,0 +1,491 @@
+
+from flask import Flask, render_template_string, request, jsonify, redirect, session
+from werkzeug.security import generate_password_hash, check_password_hash
+import sqlite3
+import random
+import os
+from datetime import datetime
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret")
+
+DB = "smart_home.db"
+
+PAGES = {
+    "home": "Home",
+    "login": "Login",
+    "register": "Registration",
+    "dashboard": "Dashboard",
+    "profile": "User Profile",
+    "devices": "Device Management",
+    "add_device": "Add Device",
+    "sensors": "Sensor Monitoring",
+    "live_data": "Live Data",
+    "analytics": "Data Analytics",
+    "temperature_chart": "Temperature Chart",
+    "humidity_chart": "Humidity Chart",
+    "temperature": "Temperature Monitoring",
+    "humidity": "Humidity Monitoring",
+    "lights": "Light Control",
+    "fan": "Fan Control",
+    "security": "Security Monitoring",
+    "motion": "Motion Detection",
+    "water_level": "Water Level Monitoring",
+    "energy": "Energy Monitoring",
+    "reports": "Reports",
+    "notifications": "Notifications",
+    "settings": "Settings",
+    "about": "About Project"
+}
+
+def db():
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    return con
+
+def initialize():
+    with db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS users(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            email TEXT UNIQUE,
+            password TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS devices(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            type TEXT,
+            status TEXT DEFAULT 'OFF'
+        );
+
+        CREATE TABLE IF NOT EXISTS readings(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            temperature REAL,
+            humidity REAL,
+            water REAL,
+            energy REAL,
+            motion INTEGER,
+            created TEXT
+        );
+        """)
+
+        if con.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 0:
+            con.executemany(
+                "INSERT INTO devices(name,type,status) VALUES(?,?,?)",
+                [
+                    ("Living Room Light","light","OFF"),
+                    ("Bedroom Light","light","OFF"),
+                    ("Living Room Fan","fan","OFF"),
+                    ("Bedroom Fan","fan","OFF"),
+                    ("Security Alarm","alarm","OFF")
+                ]
+            )
+
+initialize()
+
+CSS = """
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Arial;background:#f1f5f9;color:#1e293b}
+header{background:#101c36;color:white;padding:20px;
+display:flex;justify-content:space-between}
+header a{color:white;margin-left:15px}
+.layout{display:flex;min-height:90vh}
+nav{background:#172541;width:240px;padding:12px}
+nav a{display:block;padding:11px;color:#cbd5e1;
+text-decoration:none;border-radius:6px}
+nav a:hover{background:#2563eb;color:white}
+main{flex:1;padding:28px;min-width:0}
+h1{margin-bottom:10px}
+p{margin:10px 0}
+.card{background:white;padding:22px;border-radius:12px;
+margin:15px 0;box-shadow:0 3px 12px #0000000c}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:15px}
+.stats strong{display:block;color:#2563eb;font-size:28px;margin-top:10px}
+button,.btn{background:#2563eb;color:white;border:0;
+padding:11px 17px;border-radius:6px;cursor:pointer;
+text-decoration:none;display:inline-block}
+input,select{width:100%;padding:12px;margin:10px 0;
+border:1px solid #cbd5e1;border-radius:6px}
+.device{display:flex;justify-content:space-between;
+align-items:center;padding:15px 0;border-bottom:1px solid #ddd}
+.on{color:green}.off{color:red}
+canvas{max-height:330px}
+footer{text-align:center;padding:20px;color:#64748b}
+@media(max-width:850px){
+.layout{display:block}
+nav{width:100%;display:flex;overflow-x:auto}
+nav a{white-space:nowrap}
+.stats{grid-template-columns:repeat(2,1fr)}
+main{padding:15px}
+}
+"""
+
+JS = """
+const $=id=>document.getElementById(id);
+let chart=null;
+
+async function api(url,options={}){
+ const r=await fetch(url,{...options,
+ headers:{"Content-Type":"application/json"}});
+ if(!r.ok)throw Error("Request failed");
+ return r.json();
+}
+
+async function refresh(){
+ try{
+  await api('/api/simulate',{method:'POST'});
+  const d=await api('/api/state');
+  const s=d.sensors;
+  if($('temperature'))$('temperature').textContent=s.temperature;
+  if($('humidity'))$('humidity').textContent=s.humidity;
+  if($('water'))$('water').textContent=s.water;
+  if($('energy'))$('energy').textContent=s.energy;
+  if($('motion'))$('motion').textContent=
+      s.motion?'Motion detected':'No motion detected';
+  if($('details'))$('details').textContent=
+      `Temperature: ${s.temperature} °C | Humidity: ${s.humidity}% | Water: ${s.water}%`;
+
+  if($('chart')){
+   const rows=await api('/api/history');
+   rows.reverse();
+   const labels=rows.map((r,i)=>'Reading '+(i+1));
+   if(chart){
+    chart.data.labels=labels;
+    chart.data.datasets[0].data=rows.map(r=>r.temperature);
+    chart.data.datasets[1].data=rows.map(r=>r.humidity);
+    chart.update();
+   }else{
+    chart=new Chart($('chart'),{type:'line',
+     data:{labels,datasets:[
+      {label:'Temperature °C',data:rows.map(r=>r.temperature),
+       borderColor:'#2563eb'},
+      {label:'Humidity %',data:rows.map(r=>r.humidity),
+       borderColor:'#16a34a'}
+     ]},options:{responsive:true}});
+   }
+  }
+ }catch(e){console.log(e)}
+}
+
+async function devices(){
+ if(!$('devices'))return;
+ try{
+  const d=await api('/api/state');
+  let list=d.devices;
+  if(PAGE==='lights')list=list.filter(x=>x.type==='light');
+  if(PAGE==='fan')list=list.filter(x=>x.type==='fan');
+  $('devices').replaceChildren();
+  list.forEach(x=>{
+   const div=document.createElement('div');
+   div.className='device';
+   const name=document.createElement('strong');
+   name.textContent=x.name+' ('+x.type+') ';
+   const status=document.createElement('span');
+   status.textContent=x.status;
+   status.className=x.status==='ON'?'on':'off';
+   const btn=document.createElement('button');
+   btn.textContent=x.status==='ON'?'Turn OFF':'Turn ON';
+   btn.onclick=async()=>{
+    await api('/api/control',{method:'POST',
+     body:JSON.stringify({id:x.id,status:x.status==='ON'?'OFF':'ON'})});
+    devices();
+   };
+   div.append(name,status,btn);
+   $('devices').append(div);
+  });
+ }catch(e){console.log(e)}
+}
+
+if($('deviceForm')){
+ $('deviceForm').onsubmit=async e=>{
+  e.preventDefault();
+  const f=new FormData(e.target);
+  await api('/api/devices',{method:'POST',
+   body:JSON.stringify({name:f.get('name'),type:f.get('type')})});
+  alert('Device added');
+  e.target.reset();
+  devices();
+ };
+}
+
+async function report(){
+ const rows=await api('/api/history');
+ const header='ID,Temperature,Humidity,Water,Energy,Motion,Date';
+ const lines=rows.map(r=>[r.id,r.temperature,r.humidity,
+ r.water,r.energy,r.motion,r.created].join(','));
+ const blob=new Blob([[header,...lines].join('\\n')],
+ {type:'text/csv'});
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);
+ a.download='smart_home_report.csv';
+ a.click();
+ URL.revokeObjectURL(a.href);
+}
+
+async function start(){
+ await refresh();
+ await devices();
+ setInterval(refresh,5000);
+ if($('devices'))setInterval(devices,5000);
+}
+document.addEventListener('DOMContentLoaded',start);
+"""
+
+TEMPLATE = """
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{title}} - Smart Home IoT</title>
+<link rel="stylesheet" href="/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<header>
+ <strong>SMART HOME IoT</strong>
+ <span>
+ {% if session.get('username') %}
+ Welcome {{session.username}} | <a href="/logout">Logout</a>
+ {% else %}
+ <a href="/login">Login</a> <a href="/register">Register</a>
+ {% endif %}
+ </span>
+</header>
+<div class="layout">
+<nav>
+ {% for slug,name in pages.items() %}
+ <a href="/{{slug}}">{{name}}</a>
+ {% endfor %}
+</nav>
+<main>
+<h1>{{title}}</h1>
+<p>Smart Home Automation and Monitoring System</p>
+
+{% if page=='login' or page=='register' %}
+<div class="card">
+<form method="POST">
+{% if page=='register' %}
+<label>Username</label><input name="username" required>
+{% endif %}
+<label>Email</label><input type="email" name="email" required>
+<label>Password</label><input type="password" name="password" required>
+<button>{{'Register' if page=='register' else 'Login'}}</button>
+</form>
+</div>
+
+{% elif page=='home' %}
+<div class="card">
+<h2>Welcome to Smart Home Automation</h2>
+<p>Control appliances and monitor your home using IoT technology.</p>
+<a class="btn" href="/dashboard">Open Dashboard</a>
+</div>
+
+{% elif page=='profile' %}
+<div class="card">
+<h2>User Profile</h2>
+<p>Username: {{session.get('username','Guest')}}</p>
+<p>Email: {{session.get('email','Not available')}}</p>
+</div>
+
+{% elif page=='add_device' %}
+<div class="card">
+<h2>Add New Device</h2>
+<form id="deviceForm">
+<label>Device Name</label><input name="name" required>
+<label>Device Type</label>
+<select name="type">
+<option value="light">Light</option>
+<option value="fan">Fan</option>
+<option value="alarm">Alarm</option>
+<option value="sensor">Sensor</option>
+</select>
+<button>Add Device</button>
+</form>
+</div>
+
+{% elif page in ['devices','lights','fan'] %}
+<div class="card">
+<h2>Connected Devices</h2>
+<a class="btn" href="/add_device">Add Device</a>
+<div id="devices"></div>
+</div>
+
+{% elif page=='settings' %}
+<div class="card">
+<h2>System Settings</h2>
+<p>Database: SQLite</p>
+<p>Backend: Python Flask</p>
+<p>Sensor update interval: 5 seconds</p>
+<p>Mode: Demonstration</p>
+</div>
+
+{% elif page=='about' %}
+<div class="card">
+<h2>About Project</h2>
+<p>Smart Home Automation Using Internet of Things.</p>
+<p>Technologies: HTML, CSS, JavaScript, Python and SQLite.</p>
+</div>
+
+{% else %}
+<div class="stats">
+<div class="card">Temperature<strong id="temperature">--</strong> °C</div>
+<div class="card">Humidity<strong id="humidity">--</strong> %</div>
+<div class="card">Water Level<strong id="water">--</strong> %</div>
+<div class="card">Energy<strong id="energy">--</strong> kWh</div>
+</div>
+
+{% if page in ['dashboard','analytics','temperature_chart',
+'humidity_chart','temperature','humidity','live_data'] %}
+<div class="card">
+<h2>Sensor Chart</h2><canvas id="chart"></canvas>
+</div>
+{% endif %}
+
+{% if page in ['security','motion'] %}
+<div class="card">
+<h2>Security Status</h2><p id="motion">Waiting...</p>
+</div>
+{% endif %}
+
+{% if page in ['sensors','water_level','energy'] %}
+<div class="card"><h2>Sensor Details</h2><p id="details">Loading...</p></div>
+{% endif %}
+
+{% if page=='reports' %}
+<div class="card">
+<h2>Sensor Reports</h2>
+<button onclick="report()">Download CSV</button>
+</div>
+{% endif %}
+
+{% if page=='notifications' %}
+<div class="card"><h2>Notifications</h2><p>Monitoring system active.</p></div>
+{% endif %}
+{% endif %}
+<footer>Smart Home IoT | Python Flask Project</footer>
+</main>
+</div>
+<script>const PAGE={{page|tojson}};</script>
+<script src="/app.js"></script>
+</body>
+</html>
+"""
+
+@app.route("/style.css")
+def style():
+    from flask import Response
+    return Response(CSS,mimetype="text/css")
+
+@app.route("/app.js")
+def javascript():
+    from flask import Response
+    return Response(JS,mimetype="application/javascript")
+
+@app.route("/")
+def index():
+    return redirect("/home")
+
+@app.route("/<page>",methods=["GET","POST"])
+def pages(page):
+    if page not in PAGES:
+        return "Page not found",404
+
+    if page=="register" and request.method=="POST":
+        try:
+            with db() as con:
+                con.execute(
+                    "INSERT INTO users(username,email,password) VALUES(?,?,?)",
+                    (request.form["username"],request.form["email"],
+                     generate_password_hash(request.form["password"]))
+                )
+            return redirect("/login")
+        except sqlite3.IntegrityError:
+            return "Username or email already exists",400
+
+    if page=="login" and request.method=="POST":
+        with db() as con:
+            user=con.execute("SELECT * FROM users WHERE email=?",
+                            (request.form["email"],)).fetchone()
+        if user and check_password_hash(user["password"],request.form["password"]):
+            session["user_id"]=user["id"]
+            session["username"]=user["username"]
+            session["email"]=user["email"]
+            return redirect("/dashboard")
+        return "Invalid login",401
+
+    if page=="profile" and not session.get("user_id"):
+        return redirect("/login")
+
+    return render_template_string(TEMPLATE,title=PAGES[page],
+                                  page=page,pages=PAGES)
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/home")
+
+@app.route("/api/simulate",methods=["POST"])
+def simulate():
+    values=(round(random.uniform(22,35),1),
+            round(random.uniform(35,75),1),
+            round(random.uniform(20,100),1),
+            round(random.uniform(.5,5),2),
+            random.choice([0,0,0,1]),
+            datetime.now().isoformat(timespec="seconds"))
+    with db() as con:
+        con.execute("""INSERT INTO readings
+        (temperature,humidity,water,energy,motion,created)
+        VALUES(?,?,?,?,?,?)""",values)
+    return jsonify(success=True)
+
+@app.route("/api/state")
+def state():
+    with db() as con:
+        sensor=con.execute(
+            "SELECT * FROM readings ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        devices=con.execute("SELECT * FROM devices").fetchall()
+    if sensor is None:
+        sensor={"temperature":26,"humidity":55,
+                "water":80,"energy":1.2,"motion":0}
+    return jsonify(sensors=dict(sensor),
+                   devices=[dict(x) for x in devices])
+
+@app.route("/api/control",methods=["POST"])
+def control():
+    data=request.get_json()
+    if not data or data.get("status") not in ("ON","OFF"):
+        return jsonify(error="Invalid request"),400
+    with db() as con:
+        result=con.execute(
+            "UPDATE devices SET status=? WHERE id=?",
+            (data["status"],data.get("id")))
+    if result.rowcount==0:
+        return jsonify(error="Device not found"),404
+    return jsonify(success=True)
+
+@app.route("/api/devices",methods=["POST"])
+def new_device():
+    data=request.get_json() or {}
+    name=str(data.get("name","")).strip()
+    kind=data.get("type")
+    if not name or kind not in ("light","fan","alarm","sensor"):
+        return jsonify(error="Invalid device"),400
+    with db() as con:
+        con.execute("INSERT INTO devices(name,type) VALUES(?,?)",
+                    (name,kind))
+    return jsonify(success=True)
+
+@app.route("/api/history")
+def history():
+    with db() as con:
+        rows=con.execute(
+            "SELECT * FROM readings ORDER BY id DESC LIMIT 30"
+        ).fetchall()
+    return jsonify([dict(x) for x in rows])
+
+if __name__=="__main__":
+    app.run(debug=True)
